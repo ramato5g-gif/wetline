@@ -1,0 +1,79 @@
+name: Build e release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      V: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.10.2 }
+
+      - name: Costruisci il gioco
+        working-directory: game
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          mkdir -p ../android/app/src/main/assets
+          cp dist/WETLINE.html ../android/app/src/main/assets/index.html
+
+      # La chiave nasce qui alla prima build e resta in una release in bozza,
+      # visibile solo a chi puo' scrivere nel repo. Se esistono i Secrets, vincono loro.
+      - name: Chiave di firma
+        env:
+          S_KEY: ${{ secrets.KEYSTORE_B64 }}
+          S_PASS: ${{ secrets.KS_PASS }}
+        run: |
+          set -euo pipefail
+          R="repos/$GITHUB_REPOSITORY"
+          if [ -n "$S_KEY" ]; then
+            echo "$S_KEY" | base64 -d > android/app/release.jks; PASS="$S_PASS"
+          else
+            get() { gh api "$R/releases?per_page=100" --paginate --jq ".[] | select(.draft and .name==\"signing-key\") | .assets[] | select(.name==\"$1\") | .id" | head -n1; }
+            K=$(get wetline.jks); P=$(get wetline.pass)
+            if [ -n "$K" ] && [ -n "$P" ]; then
+              gh api -H 'Accept: application/octet-stream' "$R/releases/assets/$K" > android/app/release.jks
+              PASS=$(gh api -H 'Accept: application/octet-stream' "$R/releases/assets/$P")
+            else
+              if [ "$(gh api "$R/releases?per_page=100" --jq '[.[] | select(.draft|not)] | length')" != "0" ]; then
+                echo "::error::Chiave di firma non trovata ma esistono gia' delle release: mi fermo per non cambiare firma."; exit 1
+              fi
+              PASS=$(openssl rand -hex 20)
+              keytool -genkeypair -keystore android/app/release.jks -alias wetline -keyalg RSA -keysize 2048 -validity 10000 -storepass "$PASS" -keypass "$PASS" -dname "CN=Wetline, O=Riccardo Amato, C=IT"
+              cp android/app/release.jks wetline.jks; printf %s "$PASS" > wetline.pass
+              gh release create signing-key wetline.jks wetline.pass --draft --title signing-key --notes "Chiave di firma dell'app: non cancellare e non pubblicare."
+              rm wetline.jks wetline.pass
+            fi
+          fi
+          echo "::add-mask::$PASS"
+          echo "KS_PASS=$PASS" >> "$GITHUB_ENV"
+
+      - name: Compila APK
+        working-directory: android
+        run: |
+          gradle --no-daemon assembleRelease -Pvc=${{ github.run_number }}
+          cp app/build/outputs/apk/release/app-release.apk ../Wetline-$V.apk
+
+      - name: Pubblica release
+        run: |
+          cp game/dist/WETLINE.html Wetline-PC-$V.html
+          printf 'Telefono: scarica **Wetline-%s.apk** e installalo.\nPC: scarica **Wetline-PC-%s.html** e aprilo con Chrome o Edge.\n' "$V" "$V" > notes.md
+          gh release create "v$V" "Wetline-$V.apk" "Wetline-PC-$V.html" --target "$GITHUB_SHA" --title "Wetline $V" --notes-file notes.md --latest

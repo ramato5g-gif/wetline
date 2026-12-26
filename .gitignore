@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.gradle/
+build/outputs/
+android/build/
+android/app/build/
+android/app/src/main/assets/
+*.jks
+*.pass
+local.properties

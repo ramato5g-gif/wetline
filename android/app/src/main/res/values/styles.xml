@@ -1,0 +1,8 @@
+<resources>
+    <style name="Game" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:windowLayoutInDisplayCutoutMode" xmlns:tools="http://schemas.android.com/tools" tools:targetApi="28">shortEdges</item>
+    </style>
+    <color name="bg">#050607</color>
+    <color name="icon_bg">#0B0D10</color>
+</resources>
