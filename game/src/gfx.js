@@ -13,14 +13,14 @@ export const U = {
   uSpP: { value: arr4(NSP) }, uSpD: { value: arr4(NSP) }, uSpC: { value: arr4(NSP) },
   uTL: { value: arr4(NCAR) }, uCars: { value: arr4(NCAR) },
   uFogCol: { value: new THREE.Color(.018, .022, .03) }, uFogD: { value: .0032 }, uCube: { value: 0 },
-  uRefl: { value: null }, uRM: { value: new THREE.Matrix4() }, uReflOn: { value: 1 }, uAmb: { value: new THREE.Color(.020, .026, .036) }
+  uRefl: { value: null }, uRM: { value: new THREE.Matrix4() }, uReflOn: { value: 1 }, uAmb: { value: new THREE.Color(.013, .021, .032) }, uNG: { value: new THREE.Color(0, 0, 0) }
 };
 
 export const COMMON = /*glsl*/`
 #define NSP ${NSP}
 #define NCAR ${NCAR}
 uniform float uTime,uWet,uRain,uHW,uLampD,uLen,uFogD,uCube,uReflOn;
-uniform vec3 uLampCol,uFogCol,uAmb; uniform vec4 uTun;
+uniform vec3 uLampCol,uFogCol,uAmb,uNG; uniform vec4 uTun;
 uniform sampler2D uGlow,uNoise;
 uniform vec4 uSpP[NSP],uSpD[NSP],uSpC[NSP],uTL[NCAR],uCars[NCAR];
 float h11(float p){p=fract(p*.1031);p*=p+33.33;p*=p+p;return fract(p);}
@@ -43,6 +43,8 @@ vec3 spotE(vec3 p,vec3 n){ vec3 e=vec3(0.);
     float k=smoothstep(uSpD[i].w,mix(uSpD[i].w,1.,.55),c); e+=uSpC[i].rgb*k*max(dot(n,L)*.85+.15,0.)/(d*3.+d2*.12+4.)*(1.-d/uSpC[i].w); }
   for(int i=0;i<NCAR;i++){ vec3 L=uTL[i].xyz-p; float d2=dot(L,L); if(d2<160.) e+=vec3(1.,.03,.015)*uTL[i].w*max(dot(n,L)/sqrt(d2)*.6+.3,0.)/(d2+1.5)*(1.-d2/160.); }
   return e; }
+// light tubes under the player's car
+vec3 neonE(vec2 p){ vec2 d=p-uCars[0].xy; vec2 q=abs(vec2(dot(d,vec2(uCars[0].w,-uCars[0].z)),dot(d,uCars[0].zw)))-vec2(.80,1.75); float sd=length(max(q,0.))+min(max(q.x,q.y),0.); return uNG*(exp(-max(sd,0.)*2.9)*.55+exp(-abs(sd)*8.)*1.3); }
 vec3 fogIt(vec3 c,vec3 wp){ vec3 v=wp-cameraPosition; float d=length(v); float f=1.-exp(-d*uFogD-d*d*uFogD*uFogD*.6);
   vec3 fc=uFogCol*(1.+1.6*exp(-max(wp.y,0.)*.03)); return mix(c,fc,f); }
 `;
@@ -111,27 +113,30 @@ export class Gfx {
         gl_FragColor=vec4(a*uDens,1.); }`, this.uv);
     this.uvb = { t: { value: null }, d: { value: new THREE.Vector2() } };
     this.mBlur = pass(`varying vec2 vUv;uniform sampler2D t;uniform vec2 d;void main(){vec4 c=texture2D(t,vUv)*.3;c+=(texture2D(t,vUv+d*1.4)+texture2D(t,vUv-d*1.4))*.25;c+=(texture2D(t,vUv+d*3.3)+texture2D(t,vUv-d*3.3))*.1;gl_FragColor=c;}`, this.uvb);
-    this.uc = { tC: { value: null }, tD: D, tV: { value: null }, uIVP: P, uPVP: { value: new THREE.Matrix4() }, uMB: { value: 1 }, uAsp: { value: 1 } };
-    this.mComp = pass(/*glsl*/`varying vec2 vUv;uniform sampler2D tC,tD,tV;uniform mat4 uIVP,uPVP;uniform float uMB,uAsp;
+    this.uc = { tC: { value: null }, tD: D, tV: { value: null }, uIVP: P, uPVP: { value: new THREE.Matrix4() }, uMB: { value: 1 }, uAsp: { value: 1 }, uCam: this.uv.uCam, uDof: { value: 0 }, uFoc: { value: 6 } };
+    // Motion blur (camera reprojection) and lens blur share one set of samples; cars are masked and stay sharp
+    this.mComp = pass(/*glsl*/`varying vec2 vUv;uniform sampler2D tC,tD,tV;uniform mat4 uIVP,uPVP;uniform vec3 uCam;uniform float uMB,uAsp,uDof,uFoc;
       void main(){ vec4 c0=texture2D(tC,vUv); vec3 c=c0.rgb;
-        if(uMB>0.&&c0.a<.5){ float z=texture2D(tD,vUv).r; vec4 w=uIVP*vec4(vUv*2.-1.,z*2.-1.,1.);w/=w.w; vec4 p=uPVP*vec4(w.xyz,1.); vec2 v=(vUv-(p.xy/p.w*.5+.5))*uMB; float l=length(v*vec2(uAsp,1.)); v*=min(1.,.055/max(l,1e-5));
-          if(l>.0008){ float j=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5; float W=1.; for(int i=-5;i<=5;i++){ if(i==0)continue; vec4 s=texture2D(tC,vUv+v*((float(i)+j)/10.)); float k=1.-step(.5,s.a); c+=s.rgb*k; W+=k; } c/=W; } }
+        if(uMB+uDof>0.&&c0.a<.5){ float z=texture2D(tD,vUv).r; vec4 w=uIVP*vec4(vUv*2.-1.,z*2.-1.,1.);w/=w.w; vec4 p=uPVP*vec4(w.xyz,1.); vec2 v=(vUv-(p.xy/p.w*.5+.5))*uMB; float l=length(v*vec2(uAsp,1.)); v*=min(1.,.06/max(l,1e-5)); l=min(l,.06);
+          float d=length(w.xyz-uCam), coc=uDof*clamp(d>uFoc?1.-uFoc/d:(uFoc/d-1.)*.6,0.,1.)*.0085;
+          if(l+coc>.0007){ const int N=${globalThis.__LITE ? 10 : 18}; float j=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))); float W=.6; c*=.6;
+            for(int i=0;i<N;i++){ float f=(float(i)+.5)/float(N), a=float(i)*2.39996+j*6.2832; vec4 s=texture2D(tC,vUv+v*(fract(f+j)-.5)+vec2(cos(a)/uAsp,sin(a))*sqrt(f)*coc); float k=(1.-step(.5,s.a))*(1.+min(max(s.r,max(s.g,s.b)),6.)*step(.0015,coc)*1.2); c+=min(s.rgb,vec3(24.))*k; W+=k; } c/=W; } }
         gl_FragColor=vec4(c+texture2D(tV,vUv).rgb,1.); }`, this.uc);
     this.ud = { t: { value: null }, p: { value: new THREE.Vector2() }, f: { value: 0 } };
     this.mDown = pass(/*glsl*/`varying vec2 vUv;uniform sampler2D t;uniform vec2 p;uniform float f;vec3 s(vec2 o){vec3 c=min(texture2D(t,vUv+o*p).rgb,vec3(60.));if(f>.5){float l=max(c.r,max(c.g,c.b));c*=max(l-.75,0.)/max(l,1e-4);c/=1.+l*.06;}return c;}
       void main(){vec3 a=s(vec2(0.))*.125;a+=(s(vec2(-2.,-2.))+s(vec2(2.,-2.))+s(vec2(-2.,2.))+s(vec2(2.,2.)))*.03125;a+=(s(vec2(0.,2.))+s(vec2(0.,-2.))+s(vec2(2.,0.))+s(vec2(-2.,0.)))*.0625;a+=(s(vec2(-1.))+s(vec2(1.))+s(vec2(-1.,1.))+s(vec2(1.,-1.)))*.125;gl_FragColor=vec4(a,1.);}`, this.ud);
     this.uu = { t: { value: null }, b: { value: null }, p: { value: new THREE.Vector2() }, k: { value: 1 } };
     this.mUp = pass(`varying vec2 vUv;uniform sampler2D t,b;uniform vec2 p;uniform float k;void main(){vec3 a=vec3(0.);for(int y=-1;y<2;y++)for(int x=-1;x<2;x++){float w=(x==0?2.:1.)*(y==0?2.:1.);a+=texture2D(t,vUv+vec2(x,y)*p).rgb*w;}gl_FragColor=vec4(texture2D(b,vUv).rgb+a/16.*k,1.);}`, this.uu);
-    this.uf = { tC: { value: null }, tB: { value: null }, uT: U.uTime, uExp: { value: 1.25 }, uBl: { value: .16 }, uSp: { value: 0 }, uLens: { value: 0 }, uAsp: { value: 1 }, uGr: { value: 1 }, uFade: { value: 0 }, uN2: { value: 0 }, uGrade: { value: 1 } };
+    this.uf = { tC: { value: null }, tB: { value: null }, uT: U.uTime, uExp: { value: 1.25 }, uBl: { value: .20 }, uSp: { value: 0 }, uLens: { value: 0 }, uAsp: { value: 1 }, uGr: { value: 1 }, uFade: { value: 0 }, uN2: { value: 0 }, uGrade: { value: 1 } };
     // Film look: ACES tone curve, teal shadows / warm lights, vignette, slight lens fringing, grain, drops on the lens
     this.mFin = pass(/*glsl*/`varying vec2 vUv;uniform sampler2D tC,tB;uniform float uT,uExp,uBl,uSp,uLens,uAsp,uGr,uFade,uN2,uGrade;
       float h(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
       vec2 drops(vec2 uv,float t){ vec2 o=vec2(0.); for(int k=0;k<2;k++){ float S=k==0?9.:17.; vec2 g=uv*vec2(uAsp,1.)*S; g.y+=t*(k==0?.25:.05); vec2 id=floor(g),f=fract(g)-.5; float r=h(id+float(k)*17.); if(r<.72)continue; vec2 c=(vec2(h(id+3.),h(id+7.))-.5)*.5; vec2 d=f-c; float R=.08+.16*h(id+11.); float l=length(d*vec2(1.,.8)); float life=fract(t*.12+r*7.); float m=smoothstep(R,R*.6,l)*smoothstep(1.,.6,life); o+=-d*m*.55; } return o; }
       vec3 aces(vec3 v){ v=mat3(.59719,.076,.0284,.35458,.90834,.13383,.04823,.01566,.83777)*v; vec3 a=v*(v+.0245786)-.000090537,b=v*(.983729*v+.432951)+.238081; v=a/b; return clamp(mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602)*v,0.,1.); }
       void main(){ vec2 uv=vUv; if(uLens>0.)uv+=drops(vUv,uT)*uLens*.22; vec2 d=uv-.5; float r2=dot(d,d); float ca=(.0016+.004*uSp)*r2*4.;
-        vec3 c=vec3(texture2D(tC,uv-d*ca).r,texture2D(tC,uv).g,texture2D(tC,uv+d*ca).b); c+=texture2D(tB,uv).rgb*uBl; c*=uExp; c+=vec3(.05,.12,.3)*uN2*r2*1.6;
+        vec3 c=vec3(texture2D(tC,uv-d*ca).r,texture2D(tC,uv).g,texture2D(tC,uv+d*ca).b); c+=texture2D(tB,uv).rgb*uBl; c*=uExp; c+=vec3(.02,.05,.13)*uN2*r2;
         c*=1.-r2*.85; c=aces(c*1.5); float l=dot(c,vec3(.2126,.7152,.0722));
-        c=mix(c,c*mix(vec3(.80,1.02,1.16),vec3(1.10,1.0,.88),smoothstep(.02,.62,l)),.75*uGrade); c+=vec3(-.004,.002,.008)*(1.-l)*uGrade; c=mix(vec3(l),c,1.12); c=mix(c,c*c*(3.-2.*c),.22);
+        c=mix(c,c*mix(vec3(.62,.96,1.30),vec3(1.0,1.0,1.02),smoothstep(.01,.55,l)),.85*uGrade); c+=vec3(-.003,.002,.007)*(1.-l)*uGrade; c=mix(vec3(l),c,1.10); c=mix(c,c*c*(3.-2.*c),.34);
         c=pow(max(c,0.),vec3(1./2.2)); c+=(h(gl_FragCoord.xy+fract(uT)*91.)-.5)*.028*uGr*(1.-l*.6); gl_FragColor=vec4(c*(1.-uFade),1.); }`, this.uf);
     this.size();
   }
