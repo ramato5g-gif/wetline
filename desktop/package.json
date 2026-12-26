@@ -1,0 +1,19 @@
+{
+  "name": "wetline-desktop",
+  "productName": "Wetline",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Wetline per Windows",
+  "author": "Riccardo Amato",
+  "main": "main.js",
+  "scripts": { "dist": "electron-builder --win portable --x64 --publish never" },
+  "devDependencies": { "electron": "45.8.2", "electron-builder": "26.18.0" },
+  "build": {
+    "appId": "com.riccardoamato.wetline",
+    "electronLanguages": ["it", "en-US"],
+    "files": ["main.js", "index.html"],
+    "directories": { "output": "out", "buildResources": "res" },
+    "win": { "icon": "res/icon.png" },
+    "portable": { "artifactName": "Wetline.exe" }
+  }
+}

@@ -13,7 +13,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Costruisci il gioco
+        shell: bash
+        run: |
+          cd game && npm install --no-audit --no-fund && npm run build
+          cp dist/WETLINE.html ../desktop/index.html
+      - name: Crea Wetline.exe
+        shell: bash
+        working-directory: desktop
+        run: |
+          npm version 1.0.${{ github.run_number }} --no-git-tag-version
+          npm install --no-audit --no-fund
+          npm run dist
+      - name: Avvia l'exe e controlla che si corra
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $env:WETLINE_SMOKE = "$env:RUNNER_TEMP\smoke.json"
+          $p = Start-Process -FilePath desktop\out\Wetline.exe -PassThru
+          if (-not $p.WaitForExit(480000)) { $p.Kill() }
+          Get-Content $env:WETLINE_SMOKE
+          $r = Get-Content $env:WETLINE_SMOKE | ConvertFrom-Json
+          if ($r.state -ne 'race' -or $r.kmh -le 5) { throw 'Il gioco non parte' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prova
+          path: ${{ runner.temp }}/smoke.json*
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with: { name: exe, path: desktop/out/Wetline.exe, retention-days: 3, compression-level: 0 }
+
   build:
+    needs: windows
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -72,8 +110,12 @@ jobs:
           gradle --no-daemon assembleRelease -Pvc=${{ github.run_number }}
           cp app/build/outputs/apk/release/app-release.apk ../Wetline-$V.apk
 
+      - uses: actions/download-artifact@v4
+        with: { name: exe, path: exe }
+
       - name: Pubblica release
         run: |
+          cp exe/Wetline.exe Wetline-$V.exe
           cp game/dist/WETLINE.html Wetline-PC-$V.html
-          printf 'Telefono: scarica **Wetline-%s.apk** e installalo.\nPC: scarica **Wetline-PC-%s.html** e aprilo con Chrome o Edge.\n' "$V" "$V" > notes.md
-          gh release create "v$V" "Wetline-$V.apk" "Wetline-PC-$V.html" --target "$GITHUB_SHA" --title "Wetline $V" --notes-file notes.md --latest
+          printf 'Telefono: scarica **Wetline-%s.apk** e installalo.\nPC Windows: scarica **Wetline-%s.exe** e aprilo.\nAltri PC: scarica **Wetline-PC-%s.html** e aprilo con Chrome o Edge.\n' "$V" "$V" "$V" > notes.md
+          gh release create "v$V" "Wetline-$V.apk" "Wetline-$V.exe" "Wetline-PC-$V.html" --target "$GITHUB_SHA" --title "Wetline $V" --notes-file notes.md --latest

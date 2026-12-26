@@ -8,3 +8,5 @@ android/app/src/main/assets/
 *.jks
 *.pass
 local.properties
+desktop/index.html
+desktop/out/
